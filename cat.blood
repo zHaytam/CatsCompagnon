@@ -1,0 +1,166 @@
+/// What the cats do. Pure state: no windows, no clock. One `step` is a tenth of a second.
+/// Positions are art pixels; `x` is the cat's middle.
+namespace cat
+
+pub const ROOM_W: i64 = 90
+pub const ROOM_H: i64 = 22
+pub const MIN_X: i64 = 10
+pub const MAX_X: i64 = 80
+/// Cats settled closer than this would overlap.
+pub const ELBOW_ROOM: i64 = 14
+
+@derive(Copy, Eq) pub enum Act { Walk, Sit, Sleep, Play }
+
+/// `Nebelung`: long blue-gray fur, green eyes.
+@derive(Copy, Eq) pub enum Coat { Black, Nebelung }
+
+pub struct Cat {
+    coat: Coat
+    /// The middle of this cat's own bed.
+    bed: i64
+    x: i64
+    right: bool = true
+    act: Act = .Sit
+    /// Steps left in this activity.
+    left: u64 = 30
+    /// Where a walk ends, and what follows it.
+    goal: i64 = 0
+    then: Act = .Sit
+    /// Steps since the cat appeared; drives the animation.
+    t: u64 = 0
+    heart: u64 = 0
+    blink: u64 = 0
+    rng: std.rand.Rng
+}
+
+@derive(Copy) pub struct Yarn { x: i64, v: i64 = 0 }
+
+pub struct Room {
+    black: Cat
+    gray: Cat
+    yarn: Yarn = Yarn { x: 54 }
+    t: u64 = 0
+}
+
+pub fn Room.new(seed: u64) -> Room {
+    let r = std.rand.seeded(seed)
+    Room {
+        black: Cat { coat: .Black, bed: 13, x: 34, rng: std.rand.seeded(r.next()) }
+        gray: Cat { coat: .Nebelung, bed: 75, x: 70, right: false, rng: std.rand.seeded(r.next()) }
+    }
+}
+
+/// What one cat knows of the other: its activity, and where it is or is heading.
+@derive(Copy) priv struct Peer { act: Act, x: i64 }
+
+priv fn Cat.seen(c: Cat) -> Peer { Peer { act: c.act, x: if c.act == Act.Walk { c.goal } else { c.x } } }
+
+priv fn gap(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
+
+priv fn begin(mut c: Cat, act: Act) {
+    c.act = act
+    c.left = match act {
+        .Walk => 200
+        .Sit => 40 + c.rng.below(80)
+        .Sleep => 200 + c.rng.below(400)
+        .Play => 80 + c.rng.below(80)
+    }
+}
+
+priv fn walk_to(mut c: Cat, goal: i64, then: Act) {
+    c.goal = goal
+    c.then = then
+    begin(mut c, .Walk)
+}
+
+/// Strolls to somewhere with room to sit beside the other cat.
+priv fn stroll(mut c: Cat, peer: Peer) {
+    let goal = c.rng.range_i64(MIN_X, MAX_X + 1)
+    while gap(goal, peer.x) < ELBOW_ROOM { goal = c.rng.range_i64(MIN_X, MAX_X + 1) }
+    walk_to(mut c, goal, .Sit)
+}
+
+priv fn choose(mut c: Cat, peer: Peer) {
+    let roll = c.rng.below(10)
+    if roll < 3 && peer.act != Act.Play { begin(mut c, .Play) }
+    else if roll < 5 { let bed = c.bed; walk_to(mut c, bed, .Sleep) }
+    else if roll < 6 { begin(mut c, .Sit) }
+    else { stroll(mut c, peer) }
+}
+
+/// Moves one step towards `goal`.
+priv fn toward(mut c: Cat, goal: i64) {
+    if c.x < goal { c.x = c.x + 1; c.right = true }
+    else if c.x > goal { c.x = c.x - 1; c.right = false }
+}
+
+/// Wakes the cat, sits it down and shows a heart.
+pub fn Cat.pet(mut c: Cat) {
+    begin(mut c, .Sit)
+    c.heart = 20
+}
+
+/// A click at art pixel `x` pets the nearer cat.
+pub fn Room.pet(mut r: Room, x: i64) {
+    if gap(x, r.black.x) <= gap(x, r.gray.x) { r.black.pet() } else { r.gray.pet() }
+}
+
+priv fn roll(mut y: Yarn, t: u64) {
+    y.x = y.x + y.v
+    if y.x < MIN_X - 5 { y.x = MIN_X - 5; y.v = -y.v }
+    if y.x > MAX_X + 5 { y.x = MAX_X + 5; y.v = -y.v }
+    if t % 5 == 0 {
+        if y.v > 0 { y.v = y.v - 1 }
+        if y.v < 0 { y.v = y.v + 1 }
+    }
+}
+
+pub fn Room.step(mut r: Room) {
+    r.t = r.t + 1
+    let t = r.t
+    roll(mut r.yarn, t)
+    let gray = r.gray.seen()
+    live(mut r.black, gray, mut r.yarn)
+    let black = r.black.seen()
+    live(mut r.gray, black, mut r.yarn)
+}
+
+/// Near enough to bat the yarn.
+pub fn Cat.at_yarn(c: Cat, y: Yarn) -> bool { gap(c.x, y.x) <= 10 }
+
+priv fn live(mut c: Cat, peer: Peer, mut y: Yarn) {
+    c.t = c.t + 1
+    if c.heart > 0 { c.heart = c.heart - 1 }
+    if c.blink > 0 { c.blink = c.blink - 1 }
+    else if c.rng.below(35) == 0 { c.blink = 2 }
+    if c.left == 0 { choose(mut c, peer); return }
+    // Settled on top of the other cat: move along.
+    if c.act == Act.Sit && c.heart == 0 && (peer.act == Act.Sit || peer.act == Act.Sleep) && gap(c.x, peer.x) < ELBOW_ROOM {
+        stroll(mut c, peer)
+        return
+    }
+    c.left = c.left - 1
+    match c.act {
+        .Walk => {
+            let goal = c.goal
+            toward(mut c, goal)
+            if c.x == goal { let then = c.then; begin(mut c, then) }
+        }
+        .Play => {
+            let ball = y.x
+            if c.at_yarn(y) {
+                c.right = ball >= c.x
+                // A pounce lasts 8 steps; the paw lands on the sixth.
+                if c.t % 8 == 5 {
+                    let push = 2 + c.rng.range_i64(0, 3)
+                    // Against a wall, hook the yarn back past the cat.
+                    let away = if ball >= MAX_X { false } else if ball <= MIN_X { true } else { c.right }
+                    y.v = if away { push } else { -push }
+                }
+            } else {
+                toward(mut c, if ball < MIN_X { MIN_X } else if ball > MAX_X { MAX_X } else { ball })
+            }
+        }
+        .Sit | .Sleep => {}
+    }
+}

@@ -1,0 +1,169 @@
+/// The window: a borderless strip owned by the taskbar, so it always stacks just above it.
+/// Win32 handles are `u64`; RECT and friends cross as `i32` slices.
+namespace cat
+
+pub extern service Win {
+    fn find(@ptr class: [u16], title: u64) -> u64 = "FindWindowW";
+    fn find_title(class: u64, @ptr title: [u16]) -> u64 = "FindWindowW";
+    fn find_child(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW";
+    fn create(ex: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32,
+        owner: u64, menu: u64, module: u64, param: u64) -> u64 = "CreateWindowExW";
+    fn show(hwnd: u64, how: i32) -> i32 = "ShowWindow";
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow";
+    fn exists(hwnd: u64) -> i32 = "IsWindow";
+    fn is_visible(hwnd: u64) -> i32 = "IsWindowVisible";
+    fn window_rect(hwnd: u64, @ptr mut rect: [i32]) -> i32 = "GetWindowRect";
+    fn monitor(hwnd: u64, flags: u32) -> u64 = "MonitorFromWindow";
+    fn monitor_info(monitor: u64, @ptr mut info: [i32]) -> i32 = "GetMonitorInfoW";
+    /// A POINT is passed by value, packed as x | y << 32.
+    fn at_point(point: u64) -> u64 = "WindowFromPoint";
+    fn ancestor(hwnd: u64, flags: u32) -> u64 = "GetAncestor";
+    fn update(hwnd: u64, screen: u64, @ptr at: [i32], @ptr size: [i32], dc: u64, @ptr from: [i32], key: u32,
+        @ptr blend: [u8], flags: u32) -> i32 = "UpdateLayeredWindow";
+    fn peek(@ptr mut msg: [u64], hwnd: u64, first: u32, last: u32, remove: u32) -> i32 = "PeekMessageW";
+    fn wait(count: u32, handles: u64, all: i32, ms: u32, wake: u32) -> u32 = "MsgWaitForMultipleObjects";
+    fn create_dc(like: u64) -> u64 = "CreateCompatibleDC";
+    fn create_dib(dc: u64, @ptr info: [i32], usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection";
+    fn select(dc: u64, object: u64) -> u64 = "SelectObject";
+    fn set_bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr bits: [u32], @ptr info: [i32], usage: u32) -> i32 = "SetDIBits";
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC";
+    fn delete_object(object: u64) -> i32 = "DeleteObject";
+    fn local_time(@ptr mut time: [u16]) = "GetLocalTime";
+    fn ticks() -> u64 = "GetTickCount64";
+}
+
+@derive(Copy, Eq) pub struct Rect { l: i32, t: i32, r: i32, b: i32 }
+
+pub const TITLE: str = "Taskbar Cat"
+
+priv fn wide(s: str) -> Vec<u16> {
+    let out: Vec<u16> = [s.byte(i).to_u16() for i in 0..s.len()]
+    out.push(0)
+    out
+}
+
+/// Whole-number scale for a taskbar this tall, leaving 2 px above and below.
+pub fn room_scale(bar_height: i32) -> i32 {
+    let s = (bar_height - 4) / 22
+    if s < 1 { 1 } else { s }
+}
+
+/// The cat shows only while the taskbar does. `uncovered`: nothing, such as a fullscreen game, is over it.
+pub fn bar_shown(bar: Rect, screen: Rect, visible: bool, uncovered: bool) -> bool {
+    visible && uncovered && bar.t < screen.b - 4 && bar.b > screen.t + 4
+}
+
+priv fn rect_of(hwnd: u64) -> Rect needs { Win } {
+    let r: [i32; 4] = [0, 0, 0, 0]
+    Win.window_rect(hwnd, mut r)
+    Rect { l: r[0], t: r[1], r: r[2], b: r[3] }
+}
+
+priv fn screen_of(hwnd: u64) -> Rect needs { Win } {
+    let m: [i32; 10] = [40, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    Win.monitor_info(Win.monitor(hwnd, 1), mut m)
+    Rect { l: m[1], t: m[2], r: m[3], b: m[4] }
+}
+
+priv fn owns_point(hwnd: u64, x: i32, y: i32) -> bool needs { Win } {
+    // Screens left of or above the main one have negative coordinates.
+    let px = (x.to_i64() & 0xFFFFFFFF).to_u64()
+    let py = (y.to_i64() & 0xFFFFFFFF).to_u64()
+    Win.ancestor(Win.at_point(px | (py << 32)), 2) == hwnd
+}
+
+pub fn taskbar() -> u64 needs { Win } { Win.find(wide("Shell_TrayWnd"), 0) }
+
+@derive(Copy) pub struct Shell { bar: u64, hwnd: u64, dc: u64, bitmap: u64, scale: i32, at: Rect, shown: bool = false }
+
+priv fn info(scale: i32) -> [i32; 10] {
+    // BITMAPINFOHEADER: 1 plane, 32 bits; a negative height puts the first row on top.
+    [40, ROOM_W.to_i32() * scale, -(ROOM_H.to_i32() * scale), 1 | (32 << 16), 0, 0, 0, 0, 0, 0]
+}
+
+pub fn Shell.none() -> Shell {
+    Shell { bar: 0, hwnd: 0, dc: 0, bitmap: 0, scale: 1, at: Rect { l: 0, t: 0, r: 0, b: 0 } }
+}
+
+pub fn Shell.open(bar: u64) -> Shell needs { Win } {
+    let r = rect_of(bar)
+    let scale = room_scale(r.b - r.t)
+    // Layered, never focused, absent from Alt+Tab. "Static" with SS_NOTIFY is a ready-made class that takes clicks.
+    let hwnd = Win.create(0x08080080, wide("Static"), wide(TITLE), 0x80000100, 0, 0, 1, 1, bar, 0, 0, 0)
+    let dc = Win.create_dc(0)
+    let bits: u64 = 0
+    let bitmap = Win.create_dib(dc, info(scale), 0, mut bits, 0, 0)
+    Win.select(dc, bitmap)
+    Shell { bar, hwnd, dc, bitmap, scale, at: Rect { l: 0, t: 0, r: 0, b: 0 } }
+}
+
+pub fn Shell.close(s: Shell) needs { Win } {
+    Win.destroy(s.hwnd)
+    Win.delete_dc(s.dc)
+    let _ = Win.delete_object(s.bitmap)
+}
+
+/// False once Explorer restarts or the taskbar changes size: open a new one.
+pub fn Shell.is_current(s: Shell) -> bool needs { Win } {
+    if s.hwnd == 0 { return false }
+    let r = rect_of(s.bar)
+    Win.exists(s.hwnd) != 0 && Win.exists(s.bar) != 0 && room_scale(r.b - r.t) == s.scale
+}
+
+/// Follows the taskbar. True if the cat should be redrawn at a new place.
+pub fn Shell.follow(mut s: Shell) -> bool needs { Win } {
+    let bar = rect_of(s.bar)
+    let mid = bar.t + (bar.b - bar.t) / 2
+    let clear = owns_point(s.bar, bar.l + 3, mid) || owns_point(s.bar, bar.r - 3, mid)
+    let shown = bar_shown(bar, screen_of(s.bar), Win.is_visible(s.bar) != 0, clear)
+    if shown != s.shown {
+        s.shown = shown
+        // SW_SHOWNOACTIVATE or SW_HIDE.
+        Win.show(s.hwnd, if shown { 4 } else { 0 })
+    }
+    let tray = Win.find_child(s.bar, 0, wide("TrayNotifyWnd"), 0)
+    let right = if tray == 0 { bar.r - 340 } else { rect_of(tray).l }
+    let w = ROOM_W.to_i32() * s.scale
+    let h = ROOM_H.to_i32() * s.scale
+    let l = right - w - 8
+    let t = bar.t + (bar.b - bar.t - h) / 2
+    let at = Rect { l, t, r: l + w, b: t + h }
+    let moved = at != s.at
+    s.at = at
+    moved
+}
+
+pub fn Shell.present(s: Shell, art: [u32]) needs { Win } {
+    let k = s.scale.to_u64()
+    let w = ROOM_W.to_u64()
+    let big: Vec<u32> = Vec.with_capacity<u32>(art.len() * k * k)
+    for y in 0..ROOM_H.to_u64() * k {
+        for x in 0..w * k { big.push(art[y / k * w + x / k]) }
+    }
+    Win.set_bits(s.dc, s.bitmap, 0, (ROOM_H.to_u64() * k).to_u32(), big, info(s.scale), 0)
+    let at: [i32; 2] = [s.at.l, s.at.t]
+    let size: [i32; 2] = [s.at.r - s.at.l, s.at.b - s.at.t]
+    let from: [i32; 2] = [0, 0]
+    // Per-pixel alpha (AC_SRC_ALPHA, ULW_ALPHA).
+    let blend: [u8; 4] = [0, 0, 255, 1]
+    let _ = Win.update(s.hwnd, 0, at, size, s.dc, from, 0, blend, 2)
+}
+
+@derive(Copy, Eq) pub enum Click { Left { x: i64 }, Right }
+
+/// The next click on the window, if any; `x` in screen pixels from its left edge. Drains everything else.
+pub fn next_click() -> Option<Click> needs { Win } {
+    let msg: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    while Win.peek(mut msg, 0, 0, 0, 1) != 0 {
+        let id = msg[1] & 0xFFFFFFFF
+        if id == 0x201 { return .Some(.Left { x: (msg[3] & 0xFFFF).to_i64() }) }
+        if id == 0x205 { return .Some(.Right) }
+    }
+    .None
+}
+
+pub fn hour_now() -> u64 needs { Win } {
+    let t: [u16; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    Win.local_time(mut t)
+    t[4].to_u64()
+}

@@ -1,0 +1,18 @@
+/// A black cat and a gray Nebelung in a mini room on the Windows taskbar.
+Package {
+    name: "cat"
+    version: "0.1.0"
+    entry: "cat.main"
+    ffi: Ffi {
+        symbols: [
+            "FindWindowW", "FindWindowExW", "CreateWindowExW", "ShowWindow", "DestroyWindow", "IsWindow", "IsWindowVisible",
+            "GetWindowRect", "MonitorFromWindow", "GetMonitorInfoW", "WindowFromPoint", "GetAncestor",
+            "UpdateLayeredWindow", "PeekMessageW", "MsgWaitForMultipleObjects",
+            "CreateCompatibleDC", "CreateDIBSection", "SelectObject", "SetDIBits", "DeleteDC", "DeleteObject",
+            "GetLocalTime", "GetTickCount64",
+        ]
+        windows: Link {
+            libs: ["user32", "gdi32"]
+        }
+    }
+}

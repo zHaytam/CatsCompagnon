@@ -1,0 +1,6 @@
+# Blood's build cache
+.blood/
+
+# Build output
+*.exe
+*.pdb

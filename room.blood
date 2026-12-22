@@ -1,0 +1,432 @@
+/// Draws the room and the cats as 90x22 pixels, each 0xAARRGGBB.
+namespace cat
+
+priv struct Canvas { px: Vec<u32> }
+
+priv fn put(mut v: Canvas, x: i64, y: i64, color: u32) {
+    if x >= 0 && x < ROOM_W && y >= 0 && y < ROOM_H { v.px[(y * ROOM_W + x).to_u64()] = color }
+}
+
+priv fn rect(mut v: Canvas, x: i64, y: i64, w: i64, h: i64, color: u32) {
+    for j in 0..h { for i in 0..w { put(mut v, x + i, y + j, color) } }
+}
+
+/// `a` moved `n`/16 of the way to `b`.
+priv fn mix(a: u32, b: u32, n: u32) -> u32 {
+    let out: u32 = 0xFF000000
+    for shift in [0u32, 8u32, 16u32] {
+        let ca = (a >> shift) & 255
+        let cb = (b >> shift) & 255
+        out = out | (((ca * (16 - n) + cb * n) / 16) << shift)
+    }
+    out
+}
+
+priv fn ink(ch: u8) -> u32 {
+    match ch {
+        '#' => 0xFF15121B  // fur
+        '+' => 0xFF39334A  // fur, lit edge
+        'y' => 0xFFF4D94B  // eye
+        '-' => 0xFF6A6080  // closed eye
+        'p' => 0xFFE58A93  // nose
+        'g' => 0xFF7C89A3  // blue-gray fur
+        'l' => 0xFFB3BFD1  // silver tips
+        'k' => 0xFF58637B  // blue-gray, shaded
+        'e' => 0xFF8FE06A  // green eye
+        'n' => 0xFF4A4458  // charcoal nose
+        'r' => 0xFFE4556A  // yarn, heart
+        'd' => 0xFFB23A52
+        'w' => 0xFFFFF3DC
+        'o' => 0xFFF07F3C  // fish
+        _ => 0
+    }
+}
+
+/// Draws `art` with its top-left at (x, y). `flip` mirrors it; `shut` closes the eyes.
+priv fn sprite(mut v: Canvas, art: [str], x: i64, y: i64, flip: bool, shut: bool) {
+    for j in 0..art.len() {
+        let n = art[j].len()
+        for i in 0..n {
+            let ch = art[j].byte(if flip { n - 1 - i } else { i })
+            if (ch == 'y' || ch == 'e') && shut { ch = '-' }
+            if ch != '.' { put(mut v, x + i.to_i64(), y + j.to_i64(), ink(ch)) }
+        }
+    }
+}
+
+priv const WALK_A: [str; 10] = [
+    ".#........#...#..",
+    "#.........##.##..",
+    "#.........#####..",
+    "#.........#y#y#..",
+    ".#..++++++##p##..",
+    "..############...",
+    "..###########....",
+    "..###########....",
+    "..##.##..##.##...",
+    "..#...#..#...#...",
+]
+priv const WALK_B: [str; 10] = [
+    "#.........#...#..",
+    "#.........##.##..",
+    "#.........#####..",
+    ".#........#y#y#..",
+    ".#..++++++##p##..",
+    "..############...",
+    "..###########....",
+    "..###########....",
+    "...###....###....",
+    "...##.....##.....",
+]
+priv const SIT_A: [str; 12] = [
+    "....#...#....",
+    "....##.##....",
+    "....#####....",
+    "....#y#y#....",
+    "....##p##....",
+    "....+###.....",
+    "...+#####....",
+    "..+######....",
+    "..#######....",
+    "..#######....",
+    "#.###.#.#....",
+    ".########....",
+]
+priv const SIT_B: [str; 12] = [
+    "....#...#....",
+    "....##.##....",
+    "....#####....",
+    "....#y#y#....",
+    "....##p##....",
+    "....+###.....",
+    "...+#####....",
+    "..+######....",
+    "#.#######....",
+    "#.#######....",
+    "#.###.#.#....",
+    ".########....",
+]
+priv const SLEEP_A: [str; 8] = [
+    "....+++++......",
+    "..++######.#.#.",
+    ".+#########.##.",
+    ".#########-#-#.",
+    "############p##",
+    "##-+++++++####.",
+    "###---------##.",
+    ".############..",
+]
+priv const SLEEP_B: [str; 8] = [
+    "...............",
+    "...++++++..#.#.",
+    ".++########.##.",
+    ".#########-#-#.",
+    "############p##",
+    "##-+++++++####.",
+    "###---------##.",
+    ".############..",
+]
+priv const CROUCH: [str; 9] = [
+    ".#...............",
+    "#.........#...#..",
+    "#.........##.##..",
+    ".#.++++...#####..",
+    "..########y##y#..",
+    "..##########p##..",
+    "..#############..",
+    "..###.#######....",
+    "..##...####.##...",
+]
+priv const POUNCE: [str; 9] = [
+    "#................",
+    "#.........#...#..",
+    ".#........##.##..",
+    "..#.......#####..",
+    "..#.++++++#y#y#..",
+    "..##########p##..",
+    "..##############.",
+    "..###.#######..##",
+    "..##...##........",
+]
+// The Nebelung: a ruff, shaggy belly and a plume of a tail.
+priv const NEB_WALK_A: [str; 10] = [
+    ".ll.......g...g..",
+    "lggl......gg.gg..",
+    "lggl......ggggg..",
+    "lgg.......gegeg..",
+    ".ggllllllgggngg..",
+    "..gggggggglllll..",
+    "..ggggggggglll...",
+    "..kggggggkkgl....",
+    "..gg.kk..gg.kk...",
+    "..g...k..g...k...",
+]
+priv const NEB_WALK_B: [str; 10] = [
+    "..ll......g...g..",
+    ".lggl.....gg.gg..",
+    ".lggl.....ggggg..",
+    ".lgg......gegeg..",
+    ".ggllllllgggngg..",
+    "..gggggggglllll..",
+    "..ggggggggglll...",
+    "..kggggggkkgl....",
+    "...ggk....ggk....",
+    "...gk.....gk.....",
+]
+priv const NEB_SIT_A: [str; 12] = [
+    "....g...g....",
+    "....gg.gg....",
+    "....ggggg....",
+    "....gegeg....",
+    "...lggnggl...",
+    "...llllll....",
+    "...gglllg....",
+    "..ggggllg....",
+    "..gggggggg...",
+    "..gggggggg...",
+    "lgggkgkggg...",
+    "lllggggggl...",
+]
+priv const NEB_SIT_B: [str; 12] = [
+    "....g...g....",
+    "....gg.gg....",
+    "....ggggg....",
+    "....gegeg....",
+    "...lggnggl...",
+    "...llllll....",
+    "...gglllg....",
+    "..ggggllg....",
+    "llgggggggg...",
+    "lggggggggg...",
+    "lgggkgkggg...",
+    "lllggggggl...",
+]
+priv const NEB_SLEEP_A: [str; 8] = [
+    "....lllll......",
+    "..llgggggg.g.g.",
+    ".lgggggggggggg.",
+    ".ggggggggg-g-g.",
+    "ggggggggggggngg",
+    "gglllllllllgggl",
+    "gllllllllllllg.",
+    ".lglglglglglg..",
+]
+priv const NEB_SLEEP_B: [str; 8] = [
+    "...............",
+    "...lllllll.g.g.",
+    ".llggggggggggg.",
+    ".ggggggggg-g-g.",
+    "ggggggggggggngg",
+    "gglllllllllgggl",
+    "gllllllllllllg.",
+    ".lglglglglglg..",
+]
+priv const NEB_CROUCH: [str; 9] = [
+    ".ll..............",
+    "lggl......g...g..",
+    "lggl......gg.gg..",
+    ".gggllll..ggggg..",
+    "..ggggggggeggeg..",
+    "..ggggggggggngg..",
+    "..ggggggggllllg..",
+    "..ggk.ggggggl....",
+    "..gg...gggg.gg...",
+]
+priv const NEB_POUNCE: [str; 9] = [
+    "ll...............",
+    "lggl......g...g..",
+    ".lgg......gg.gg..",
+    "..gg......ggggg..",
+    "..ggllllllgegeg..",
+    "..ggggggggggngg..",
+    "..ggggggggllllgg.",
+    "..ggk.ggggggl..gg",
+    "..gg...gg........",
+]
+priv const YARN_A: [str; 5] = [".rrr.", "rrwrr", "rwrdr", "rrdrr", ".rdr."]
+priv const YARN_B: [str; 5] = [".rrr.", "rdrwr", "rrdrr", "rwrrd", ".rrd."]
+priv const FISH: [str; 6] = [
+    "w........",
+    "..owo..o.",
+    ".#owooo..",
+    ".oowooo..",
+    "..owo..o.",
+    ".........",
+]
+priv const HEART: [str; 5] = [".r.r.", "rwrrr", "rrrrr", ".rrr.", "..r.."]
+
+/// Sky at the top of the window, sky at its foot, and how far the lamp lights the room (0 to 16).
+priv fn light(hour: u64) -> (u32, u32, u32) {
+    if hour < 6 || hour >= 21 { (0xFF141B3C, 0xFF2B3566, 10) }
+    else if hour < 8 { (0xFF7C8FCB, 0xFFF6B58C, 6) }
+    else if hour < 18 { (0xFF69B4E8, 0xFFBFE4F5, 3) }
+    else { (0xFF4B3B78, 0xFFEE8058, 8) }
+}
+
+priv fn window(mut v: Canvas, hour: u64, t: u64) {
+    let (top, foot, _) = light(hour)
+    let night = hour < 6 || hour >= 21
+    rect(mut v, 8, 2, 17, 11, 0xFFF0DDBE)
+    for j in 0..9i64 { rect(mut v, 9, 3 + j, 15, 1, mix(top, foot, (j * 2).to_u32())) }
+    if night {
+        rect(mut v, 19, 4, 3, 3, 0xFFFBF3CF)
+        put(mut v, 19, 4, 0xFF1A2144)
+        put(mut v, 11, 5, if t % 40 < 30 { 0xFFE9ECFF } else { 0xFF5A659C })
+        put(mut v, 14, 8, if t % 52 < 40 { 0xFFE9ECFF } else { 0xFF5A659C })
+        put(mut v, 21, 10, 0xFF9AA4D8)
+    } else {
+        rect(mut v, 19, 4, 3, 3, 0xFFFFE27A)
+        // A cloud that takes a while to cross the window.
+        let cx = 6 + ((t / 25) % 22).to_i64()
+        for i in 0..5i64 { if cx + i >= 9 && cx + i < 24 { put(mut v, cx + i, 8, 0xFFFFFFFF) } }
+        for i in 1..4i64 { if cx + i >= 9 && cx + i < 24 { put(mut v, cx + i, 7, 0xFFFFFFFF) } }
+    }
+    rect(mut v, 16, 3, 1, 9, 0xFFF0DDBE)
+    // Curtains.
+    rect(mut v, 6, 1, 21, 1, 0xFF6B4234)
+    rect(mut v, 6, 2, 3, 10, 0xFFC8566A)
+    rect(mut v, 24, 2, 3, 10, 0xFFC8566A)
+    rect(mut v, 7, 2, 1, 10, 0xFFA5405A)
+    rect(mut v, 25, 2, 1, 10, 0xFFA5405A)
+}
+
+priv fn furniture(mut v: Canvas) {
+    // Picture of a clownfish.
+    rect(mut v, 32, 3, 11, 8, 0xFF6B4234)
+    rect(mut v, 33, 4, 9, 6, 0xFF8CCBD6)
+    sprite(mut v, FISH, 33, 4, false, false)
+    // Lamp.
+    rect(mut v, 53, 8, 1, 9, 0xFF4A2F2A)
+    rect(mut v, 51, 17, 5, 1, 0xFF4A2F2A)
+    rect(mut v, 51, 3, 5, 1, 0xFFFFE9A8)
+    rect(mut v, 50, 4, 7, 2, 0xFFFFDF8C)
+    rect(mut v, 49, 6, 9, 2, 0xFFFFD06E)
+    // Shelf: books, a plant.
+    rect(mut v, 64, 9, 21, 1, 0xFF6B4234)
+    rect(mut v, 66, 10, 1, 1, 0xFF6B4234)
+    rect(mut v, 82, 10, 1, 1, 0xFF6B4234)
+    rect(mut v, 65, 4, 2, 5, 0xFF3F7C85)
+    rect(mut v, 67, 3, 2, 6, 0xFFE0A458)
+    rect(mut v, 69, 5, 2, 4, 0xFF8E4A6B)
+    rect(mut v, 71, 4, 1, 5, 0xFFF3E3C3)
+    rect(mut v, 72, 5, 2, 4, 0xFF5B7B4A)
+    rect(mut v, 78, 7, 5, 2, 0xFFD9774F)
+    rect(mut v, 79, 4, 3, 3, 0xFF5E9A56)
+    put(mut v, 78, 5, 0xFF7DBB6A)
+    put(mut v, 82, 4, 0xFF7DBB6A)
+    put(mut v, 80, 3, 0xFF7DBB6A)
+    put(mut v, 77, 6, 0xFF5E9A56)
+    // Rug.
+    rect(mut v, 33, 18, 28, 3, 0xFF3F7C85)
+    rect(mut v, 35, 19, 24, 1, 0xFF7FB7B2)
+    for i in 0..7i64 { put(mut v, 36 + i * 4, 19, 0xFFF3E3C3) }
+}
+
+pub fn draw(r: Room, hour: u64) -> Vec<u32> {
+    let v = Canvas { px: [0u32 for _ in 0..(ROOM_W * ROOM_H).to_u64()] }
+    let (_, _, lamp) = light(hour)
+    // Wall and floor, lit in rings around the lamp.
+    for y in 0..ROOM_H {
+        for x in 0..ROOM_W {
+            let dx = x - 53
+            let dy = (y - 6) * 2
+            let ring = (dx * dx + dy * dy) / 170
+            let glow: u32 = if ring >= lamp.to_i64() { 0 } else { lamp - ring.to_u32() }
+            let base: u32 = if y == 16 { 0xFF5C3A34 }
+                else if y > 16 { if (x + y * 7) % 13 == 0 || y == 19 { 0xFF7A4A38 } else { 0xFF8A5640 } }
+                else if x % 6 == 0 { 0xFF94606A }
+                else { 0xFF9C6870 }
+            // Nights are darker away from the lamp.
+            let dim: u32 = if lamp >= 8 { mix(base, 0xFF2A2140, 6) } else { base }
+            put(mut v, x, y, mix(dim, 0xFFFFC27A, glow))
+        }
+    }
+    window(mut v, hour, r.t)
+    furniture(mut v)
+    bed(mut v, r.black)
+    bed(mut v, r.gray)
+
+    paint(mut v, r.gray, r.yarn)
+    paint(mut v, r.black, r.yarn)
+    let art = if r.yarn.x % 4 < 2 { YARN_A } else { YARN_B }
+    sprite(mut v, art, r.yarn.x - 2, 16, false, false)
+
+    // Dark frame with rounded corners.
+    let edge: u32 = 0xFF3A2430
+    rect(mut v, 0, 0, ROOM_W, 1, edge)
+    rect(mut v, 0, ROOM_H - 1, ROOM_W, 1, edge)
+    rect(mut v, 0, 0, 1, ROOM_H, edge)
+    rect(mut v, ROOM_W - 1, 0, 1, ROOM_H, edge)
+    for x in [0i64, ROOM_W - 1] { for y in [0i64, ROOM_H - 1] { put(mut v, x, y, 0) } }
+    let Canvas { px } = move v
+    px
+}
+
+/// Draws `black` or `gray`, whichever is this cat's coat.
+priv fn pose(mut v: Canvas, c: Cat, black: [str], gray: [str], x: i64, y: i64) {
+    let shut = c.act == Act.Sleep || c.blink > 0 || c.heart > 0
+    let flip = c.act != Act.Sleep && !c.right
+    match c.coat {
+        .Black => sprite(mut v, black, x, y, flip, shut)
+        .Nebelung => sprite(mut v, gray, x, y, flip, shut)
+    }
+}
+
+priv fn walk(mut v: Canvas, c: Cat) {
+    if c.t % 6 < 3 { pose(mut v, c, WALK_A, NEB_WALK_A, c.x - 8, 10) }
+    else { pose(mut v, c, WALK_B, NEB_WALK_B, c.x - 8, 10) }
+}
+
+priv fn paint(mut v: Canvas, c: Cat, yarn: Yarn) {
+    match c.act {
+        .Walk => walk(mut v, c)
+        .Sit => {
+            if c.t % 24 < 14 { pose(mut v, c, SIT_A, NEB_SIT_A, c.x - 6, 8) }
+            else { pose(mut v, c, SIT_B, NEB_SIT_B, c.x - 6, 8) }
+        }
+        .Sleep => {
+            if c.t % 20 < 10 { pose(mut v, c, SLEEP_A, NEB_SLEEP_A, c.x - 7, 11) }
+            else { pose(mut v, c, SLEEP_B, NEB_SLEEP_B, c.x - 7, 11) }
+            bed_front(mut v, c)
+            // Two letters Z drift up.
+            for k in 0..2u64 {
+                let rise = ((c.t / 3 + k * 7) % 14).to_i64()
+                let zx = c.x + 9 + rise / 3
+                let zy = 11 - rise
+                let color: u32 = if rise < 9 { 0xFFFFF3DC } else { 0xFFC9A9A0 }
+                rect(mut v, zx, zy, 4, 1, color)
+                put(mut v, zx + 2, zy + 1, color)
+                put(mut v, zx + 1, zy + 2, color)
+                rect(mut v, zx, zy + 3, 4, 1, color)
+            }
+        }
+        .Play => {
+            if !c.at_yarn(yarn) { walk(mut v, c) }
+            else if c.t % 8 < 4 { pose(mut v, c, CROUCH, NEB_CROUCH, c.x - 8, 11) }
+            else { pose(mut v, c, POUNCE, NEB_POUNCE, c.x - 8, 11) }
+        }
+    }
+    if c.heart > 0 { sprite(mut v, HEART, c.x + 5, 2 + (c.heart / 5).to_i64(), false, false) }
+}
+
+/// The bed's main colour and its lit rim.
+priv fn bed_colors(coat: Coat) -> (u32, u32) {
+    match coat {
+        .Black => (0xFFB9785A, 0xFFD2916E)
+        .Nebelung => (0xFFBF8433, 0xFFE0AE55)
+    }
+}
+
+priv fn bed(mut v: Canvas, c: Cat) {
+    let (main, _) = bed_colors(c.coat)
+    rect(mut v, c.bed - 8, 15, 17, 5, main)
+    rect(mut v, c.bed - 9, 16, 19, 4, main)
+    rect(mut v, c.bed - 7, 15, 15, 3, 0xFFF3E3C3)
+}
+
+/// Drawn again over a sleeping cat, so it lies in the bed and not on it.
+priv fn bed_front(mut v: Canvas, c: Cat) {
+    let (main, rim) = bed_colors(c.coat)
+    rect(mut v, c.bed - 9, 18, 19, 2, main)
+    rect(mut v, c.bed - 8, 18, 17, 1, rim)
+}

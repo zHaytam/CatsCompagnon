@@ -1,0 +1,35 @@
+namespace cat
+
+pub fn main() -> u8 {
+    provide { Win } { run() }
+    0
+}
+
+fn run() needs { Win } {
+    // One room is enough.
+    if Win.find_title(0, wide(TITLE)) != 0 { return }
+    let room = Room.new(Win.ticks())
+    let shell = Shell.none()
+    let due = Win.ticks()
+    loop {
+        if !shell.is_current() {
+            shell.close()
+            let bar = taskbar()
+            // No taskbar yet while Explorer restarts.
+            shell = if bar == 0 { Shell.none() } else { Shell.open(bar) }
+        }
+        while next_click() is .Some(click) {
+            match click {
+                .Left { x } => { room.pet(x / shell.scale.to_i64()); due = 0 }
+                .Right => { shell.close(); return }
+            }
+        }
+        let now = Win.ticks()
+        let ticked = now >= due
+        if ticked { room.step(); due = now + 100 }
+        let sliding = shell.hwnd != 0 && shell.follow()
+        if shell.shown && (ticked || sliding) { shell.present(draw(room, hour_now())) }
+        // Wakes at once for a click; keeps up with the taskbar while it slides.
+        let _ = Win.wait(0, 0, 0, if sliding { 10 } else { 50 }, 0x4FF)
+    }
+}

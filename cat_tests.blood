@@ -1,0 +1,73 @@
+namespace cat
+
+/// Bits of what a cat has done; checks it is somewhere it may be.
+fn watch(c: Cat, seen: u64) -> u64 needs { std.test.Asserts } {
+    assert c.x >= MIN_X && c.x <= MAX_X
+    match c.act {
+        .Sleep => { assert c.x == c.bed; seen | 1 }
+        .Play => seen | 2
+        .Walk => seen | 4
+        .Sit => seen | 8
+    }
+}
+
+test "for an hour both cats stay in the room, sleep in their own beds and do everything" (seed: u64) {
+    let r = Room.new(seed)
+    let black = 0u64
+    let gray = 0u64
+    let overlapped = 0u64
+    for _ in 0..36000u64 {
+        r.step()
+        black = watch(r.black, black)
+        gray = watch(r.gray, gray)
+        assert r.yarn.x >= 0 && r.yarn.x < ROOM_W
+        assert !(r.black.act == Act.Play && r.gray.act == Act.Play)
+        // Cats may cross, but never settle on top of each other.
+        let settled = r.black.act != Act.Walk && r.gray.act != Act.Walk && r.black.act != Act.Play && r.gray.act != Act.Play
+        overlapped = if settled && r.black.x - r.gray.x < ELBOW_ROOM && r.gray.x - r.black.x < ELBOW_ROOM { overlapped + 1 } else { 0 }
+        assert overlapped <= 2
+    }
+    assert black == 15 && gray == 15
+}
+
+test "a click wakes the nearer cat only" {
+    let r = Room.new(1)
+    r.black.act = .Sleep
+    r.black.x = 13
+    r.gray.act = .Sleep
+    r.gray.x = 75
+    r.pet(70)
+    assert r.gray.act == Act.Sit && r.gray.heart > 0
+    assert r.black.act == Act.Sleep && r.black.heart == 0
+    r.pet(5)
+    assert r.black.act == Act.Sit && r.black.heart > 0
+}
+
+test "the cat is only shown with the taskbar" {
+    let screen = Rect { l: 0, t: 0, r: 2560, b: 1080 }
+    let bar = Rect { l: 0, t: 1032, r: 2560, b: 1080 }
+    assert bar_shown(bar, screen, true, true)
+    assert !bar_shown(bar, screen, true, false)
+    assert !bar_shown(bar, screen, false, true)
+    // Auto-hide leaves a 2 px sliver.
+    assert !bar_shown(Rect { l: 0, t: 1078, r: 2560, b: 1126 }, screen, true, true)
+}
+
+test "the room fits the taskbar at whole-number scales" {
+    assert room_scale(48) == 2
+    assert room_scale(72) == 3
+    assert room_scale(30) == 1
+    assert room_scale(0) == 1
+}
+
+test "every scene draws" {
+    for hour in 0..24u64 {
+        for act in [Act.Walk, Act.Sit, Act.Sleep, Act.Play] {
+            let r = Room.new(hour)
+            r.black.act = act
+            r.gray.act = act
+            r.gray.heart = 9
+            for t in 0..64u64 { r.t = t; r.black.t = t; r.gray.t = t; assert draw(r, hour).len() == 1980 }
+        }
+    }
+}
