@@ -243,6 +243,85 @@ priv const NEB_POUNCE: [str; 9] = [
     "..ggk.ggggggl..gg",
     "..gg...gg........",
 ]
+// Leaping at the mouse: springing up, stretched out, coming down front paws first.
+priv const LEAP_UP: [str; 13] = [
+    "........#...#....",
+    "........##.##....",
+    "........#####..##",
+    "........#y#y#.##.",
+    "......+###p####..",
+    ".....+########.##",
+    "....+###########.",
+    "...+#######......",
+    "..+######........",
+    "..#####..........",
+    ".####.##.........",
+    "##.##..##........",
+    "#..##............",
+]
+priv const LEAP_TOP: [str; 9] = [
+    "..........#...#..",
+    "#.........##.##..",
+    "##........#####..",
+    ".##.+++++.#y#y#..",
+    "..##########p##..",
+    "..#############.#",
+    ".################",
+    "###..########....",
+    "##...............",
+]
+priv const LEAP_DOWN: [str; 11] = [
+    "#................",
+    ".#...............",
+    ".##.++...........",
+    "..#####+..#...#..",
+    ".#######+.##.##..",
+    "##.############..",
+    "#...#######y#y#..",
+    ".....#######p##..",
+    ".......########..",
+    ".........##.##...",
+    "..........##.##..",
+]
+priv const NEB_LEAP_UP: [str; 13] = [
+    "........g...g....",
+    "........gg.gg....",
+    "........ggggg..gg",
+    "........gegeg.gg.",
+    "......lgggngggg..",
+    ".....lgglllll.gg.",
+    "....lggglllllgg..",
+    "...lggggggl......",
+    "..lggggggk.......",
+    ".lggggk..........",
+    "llggg.kk.........",
+    "lgl.gg..kk.......",
+    "ll..gg...........",
+]
+priv const NEB_LEAP_TOP: [str; 9] = [
+    "..........g...g..",
+    "ll........gg.gg..",
+    "lgl.......ggggg..",
+    "lggllllll.gegeg..",
+    ".lggggggggggngg..",
+    "..gggggggglllll.g",
+    ".ggggggggglllgggg",
+    "ggk..kggggggl....",
+    "gk...............",
+]
+priv const NEB_LEAP_DOWN: [str; 11] = [
+    "ll...............",
+    "lgl..............",
+    ".lggll...........",
+    "..gggggl..g...g..",
+    ".gggggggl.gg.gg..",
+    "gg.gggggggggggg..",
+    "k...gggggggegeg..",
+    ".....kggggggngg..",
+    ".......kgglllll..",
+    ".........gg.kk...",
+    "..........gg.kk..",
+]
 priv const YARN_A: [str; 5] = [".rrr.", "rrwrr", "rwrdr", "rrdrr", ".rdr."]
 priv const YARN_B: [str; 5] = [".rrr.", "rdrwr", "rrdrr", "rwrrd", ".rrd."]
 priv const FISH: [str; 6] = [
@@ -373,7 +452,9 @@ priv fn pose(mut v: Canvas, c: Cat, black: [str], gray: [str], x: i64, y: i64) {
 }
 
 priv fn walk(mut v: Canvas, c: Cat) {
-    if c.t % 6 < 3 { pose(mut v, c, WALK_A, NEB_WALK_A, c.x - 8, 10) }
+    // Legs move faster when running.
+    let stride: u64 = if c.act == Act.Chase { 1 } else { 3 }
+    if c.t % (stride * 2) < stride { pose(mut v, c, WALK_A, NEB_WALK_A, c.x - 8, 10) }
     else { pose(mut v, c, WALK_B, NEB_WALK_B, c.x - 8, 10) }
 }
 
@@ -404,6 +485,15 @@ priv fn paint(mut v: Canvas, c: Cat, yarn: Yarn) {
             if !c.at_yarn(yarn) { walk(mut v, c) }
             else if c.t % 8 < 4 { pose(mut v, c, CROUCH, NEB_CROUCH, c.x - 8, 11) }
             else { pose(mut v, c, POUNCE, NEB_POUNCE, c.x - 8, 11) }
+        }
+        .Chase => {
+            let floor = 20 - c.rise()
+            if c.leap >= 4 && c.leap <= 5 { pose(mut v, c, LEAP_UP, NEB_LEAP_UP, c.x - 8, floor - 13) }
+            else if c.leap == 3 { pose(mut v, c, LEAP_TOP, NEB_LEAP_TOP, c.x - 8, floor - 9) }
+            else if c.leap == 1 || c.leap == 2 { pose(mut v, c, LEAP_DOWN, NEB_LEAP_DOWN, c.x - 8, floor - 11) }
+            // The wiggle before the leap.
+            else if c.leap > 0 { pose(mut v, c, CROUCH, NEB_CROUCH, c.x - 8 + (c.leap % 2).to_i64(), 11) }
+            else { walk(mut v, c) }
         }
     }
     if c.heart > 0 { sprite(mut v, HEART, c.x + 5, 2 + (c.heart / 5).to_i64(), false, false) }

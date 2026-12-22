@@ -9,7 +9,15 @@ pub const MAX_X: i64 = 80
 /// Cats settled closer than this would overlap.
 pub const ELBOW_ROOM: i64 = 14
 
-@derive(Copy, Eq) pub enum Act { Walk, Sit, Sleep, Play }
+@derive(Copy, Eq) pub enum Act { Walk, Sit, Sleep, Play, Chase }
+
+/// A leap at the mouse: five steps crouched, then five in the air.
+priv const LEAP: u64 = 10
+/// How far a leap carries.
+priv const SPRING: i64 = 10
+
+/// The mouse, in art pixels across the room; `x` may lie outside it. `over`: the pointer is on the room itself.
+@derive(Copy) pub struct Mouse { x: i64, over: bool, moving: bool }
 
 /// `Nebelung`: long blue-gray fur, green eyes.
 @derive(Copy, Eq) pub enum Coat { Black, Nebelung }
@@ -26,6 +34,8 @@ pub struct Cat {
     /// Where a walk ends, and what follows it.
     goal: i64 = 0
     then: Act = .Sit
+    /// Steps left in a leap at the mouse.
+    leap: u64 = 0
     /// Steps since the cat appeared; drives the animation.
     t: u64 = 0
     heart: u64 = 0
@@ -40,6 +50,11 @@ pub struct Room {
     gray: Cat
     yarn: Yarn = Yarn { x: 54 }
     t: u64 = 0
+    /// Steps until the cats next feel like chasing the mouse.
+    next_chase: u64 = 600
+    /// Steps since the mouse last moved.
+    still: u64 = 0
+    rng: std.rand.Rng
 }
 
 pub fn Room.new(seed: u64) -> Room {
@@ -47,6 +62,7 @@ pub fn Room.new(seed: u64) -> Room {
     Room {
         black: Cat { coat: .Black, bed: 13, x: 34, rng: std.rand.seeded(r.next()) }
         gray: Cat { coat: .Nebelung, bed: 75, x: 70, right: false, rng: std.rand.seeded(r.next()) }
+        rng: std.rand.seeded(r.next())
     }
 }
 
@@ -59,11 +75,13 @@ priv fn gap(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
 
 priv fn begin(mut c: Cat, act: Act) {
     c.act = act
+    c.leap = 0
     c.left = match act {
         .Walk => 200
         .Sit => 40 + c.rng.below(80)
         .Sleep => 200 + c.rng.below(400)
         .Play => 80 + c.rng.below(80)
+        .Chase => 100
     }
 }
 
@@ -115,8 +133,61 @@ priv fn roll(mut y: Yarn, t: u64) {
     }
 }
 
-pub fn Room.step(mut r: Room) {
+/// Sends one awake cat after the mouse, or sometimes both.
+priv fn start_chase(mut r: Room) {
+    let black = r.black.act != Act.Sleep
+    let gray = r.gray.act != Act.Sleep
+    if !black && !gray { return }
+    let who = r.rng.below(5)
+    if black && (who < 3 || !gray) { begin(mut r.black, .Chase) }
+    if gray && (who == 0 || who > 2 || !black) { begin(mut r.gray, .Chase) }
+    // Two to five minutes.
+    r.next_chase = 1200 + r.rng.below(1800)
+}
+
+priv fn clamp(x: i64, low: i64, high: i64) -> i64 { if x < low { low } else if x > high { high } else { x } }
+
+/// How high a leaping cat is.
+pub fn Cat.rise(c: Cat) -> i64 {
+    match c.leap { 5 | 1 => 2, 4 | 2 => 5, 3 => 8, _ => 0 }
+}
+
+/// Runs near `goal` and leaps at it, back and forth, until the chase ends or the mouse is caught.
+/// `paired`: the other cat is chasing too, so land on `goal` and not past it.
+priv fn chase(mut c: Cat, goal: i64, paired: bool, mouse: Mouse, still: u64) {
+    if c.left > 0 { c.left = c.left - 1 }
+    if c.leap > 0 {
+        c.leap = c.leap - 1
+        // Two pixels a step while in the air.
+        if c.rise() > 0 {
+            if paired { if gap(c.x, goal) >= 2 { c.x = c.x + if c.x < goal { 2 } else { -2 } } }
+            else { c.x = clamp(c.x + if c.right { 2 } else { -2 }, MIN_X, MAX_X) }
+        }
+        if c.leap == 0 && mouse.over && gap(c.x, mouse.x) <= 10 { c.pet() }
+    }
+    else if c.left == 0 || still >= 30 { begin(mut c, .Sit) }
+    else if gap(c.x, goal) <= SPRING {
+        c.leap = LEAP
+        // Face the mouse; right under it, leap whichever way has room.
+        if gap(c.x, mouse.x) > 2 { c.right = c.x < mouse.x }
+        else if c.x > MAX_X - SPRING { c.right = false }
+        else if c.x < MIN_X + SPRING { c.right = true }
+    }
+    else { for _ in 0..3u64 { toward(mut c, goal) } }
+}
+
+pub fn Room.step(mut r: Room, mouse: Mouse) {
     r.t = r.t + 1
+    r.still = if mouse.moving { 0 } else { r.still + 1 }
+    if r.next_chase > 0 { r.next_chase = r.next_chase - 1 }
+    else if mouse.moving { start_chase(mut r) }
+    // Chasing together, the cats keep side by side.
+    let paired = r.black.act == Act.Chase && r.gray.act == Act.Chase
+    let side = if paired { ELBOW_ROOM / 2 } else { 0 }
+    let goal = clamp(mouse.x, MIN_X + side, MAX_X - side)
+    let still = r.still
+    if r.black.act == Act.Chase { chase(mut r.black, goal - side, paired, mouse, still) }
+    if r.gray.act == Act.Chase { chase(mut r.gray, goal + side, paired, mouse, still) }
     let t = r.t
     roll(mut r.yarn, t)
     let gray = r.gray.seen()
@@ -133,6 +204,7 @@ priv fn live(mut c: Cat, peer: Peer, mut y: Yarn) {
     if c.heart > 0 { c.heart = c.heart - 1 }
     if c.blink > 0 { c.blink = c.blink - 1 }
     else if c.rng.below(35) == 0 { c.blink = 2 }
+    if c.act == Act.Chase { return }
     if c.left == 0 { choose(mut c, peer); return }
     // Settled on top of the other cat: move along.
     if c.act == Act.Sit && c.heart == 0 && (peer.act == Act.Sit || peer.act == Act.Sleep) && gap(c.x, peer.x) < ELBOW_ROOM {
@@ -158,9 +230,9 @@ priv fn live(mut c: Cat, peer: Peer, mut y: Yarn) {
                     y.v = if away { push } else { -push }
                 }
             } else {
-                toward(mut c, if ball < MIN_X { MIN_X } else if ball > MAX_X { MAX_X } else { ball })
+                toward(mut c, clamp(ball, MIN_X, MAX_X))
             }
         }
-        .Sit | .Sleep => {}
+        .Sit | .Sleep | .Chase => {}
     }
 }

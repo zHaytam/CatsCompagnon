@@ -28,6 +28,7 @@ pub extern service Win {
     fn delete_dc(dc: u64) -> i32 = "DeleteDC";
     fn delete_object(object: u64) -> i32 = "DeleteObject";
     fn local_time(@ptr mut time: [u16]) = "GetLocalTime";
+    fn cursor(@ptr mut at: [i32]) -> i32 = "GetCursorPos";
     fn ticks() -> u64 = "GetTickCount64";
 }
 
@@ -155,6 +156,31 @@ pub fn next_click() -> Option<Click> needs { Win } {
         if id == 0x205 { return .Some(.Right) }
     }
     .None
+}
+
+@derive(Copy, Eq) pub struct Point { x: i32, y: i32 }
+
+pub fn pointer() -> Point needs { Win } {
+    let p: [i32; 2] = [0, 0]
+    Win.cursor(mut p)
+    Point { x: p[0], y: p[1] }
+}
+
+/// Where the cats see the pointer: exactly there on or just above the room; elsewhere the screen's width
+/// is squeezed into the room's, so crossing the screen crosses the room.
+pub fn mouse_at(p: Point, room: Rect, screen: Rect, scale: i32, moving: bool) -> Mouse {
+    let across = p.x >= room.l && p.x < room.r
+    let over = across && p.y >= room.t && p.y < room.b
+    let near = across && p.y >= room.t - 2 * (room.b - room.t)
+    let width = screen.r - screen.l
+    let x = if near { (p.x - room.l) / scale }
+        else if width <= 0 { 0 }
+        else { (p.x - screen.l) * ROOM_W.to_i32() / width }
+    Mouse { x: x.to_i64(), over, moving }
+}
+
+pub fn Shell.mouse(s: Shell, p: Point, moving: bool) -> Mouse needs { Win } {
+    mouse_at(p, s.at, screen_of(s.bar), s.scale, moving)
 }
 
 pub fn hour_now() -> u64 needs { Win } {

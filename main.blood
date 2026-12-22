@@ -11,6 +11,7 @@ fn run() needs { Win } {
     let room = Room.new(Win.ticks())
     let shell = Shell.none()
     let due = Win.ticks()
+    let last = pointer()
     loop {
         if !shell.is_current() {
             shell.close()
@@ -26,7 +27,12 @@ fn run() needs { Win } {
         }
         let now = Win.ticks()
         let ticked = now >= due
-        if ticked { room.step(); due = now + 100 }
+        if ticked {
+            let p = pointer()
+            room.step(shell.mouse(p, p != last))
+            last = p
+            due = now + 100
+        }
         let sliding = shell.hwnd != 0 && shell.follow()
         if shell.shown && (ticked || sliding) { shell.present(draw(room, hour_now())) }
         // Wakes at once for a click; keeps up with the taskbar while it slides.

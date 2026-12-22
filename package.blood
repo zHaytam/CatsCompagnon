@@ -9,7 +9,7 @@ Package {
             "GetWindowRect", "MonitorFromWindow", "GetMonitorInfoW", "GetWindow", "SetWindowPos",
             "UpdateLayeredWindow", "PeekMessageW", "MsgWaitForMultipleObjects",
             "CreateCompatibleDC", "CreateDIBSection", "SelectObject", "SetDIBits", "DeleteDC", "DeleteObject",
-            "GetLocalTime", "GetTickCount64",
+            "GetLocalTime", "GetTickCount64", "GetCursorPos",
         ]
         windows: Link {
             libs: ["user32", "gdi32"]

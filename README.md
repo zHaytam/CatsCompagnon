@@ -5,7 +5,8 @@ Two pixel-art cats living in a cozy mini room on the Windows 11 taskbar, written
 
 ![A black cat and a gray Nebelung in their room](docs/room.png)
 
-They walk, sit, play with the yarn and sleep in their own beds. The window shows day or night from your clock.
+They walk, sit, play with the yarn and sleep in their own beds. Every few minutes they chase
+your mouse, running along the room and leaping at it. The window shows day or night from your clock.
 The room follows the taskbar: it slides away with auto-hide and hides behind fullscreen apps.
 
 - **Left-click** pets the nearer cat.

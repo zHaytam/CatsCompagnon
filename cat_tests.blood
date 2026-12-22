@@ -8,6 +8,7 @@ fn watch(c: Cat, seen: u64) -> u64 needs { std.test.Asserts } {
         .Play => seen | 2
         .Walk => seen | 4
         .Sit => seen | 8
+        .Chase => seen | 16
     }
 }
 
@@ -16,18 +17,20 @@ test "for an hour both cats stay in the room, sleep in their own beds and do eve
     let black = 0u64
     let gray = 0u64
     let overlapped = 0u64
-    for _ in 0..36000u64 {
-        r.step()
+    for i in 0..36000u64 {
+        // The mouse sweeps the whole screen, resting now and then.
+        r.step(Mouse { x: (i % 200).to_i64() - 50, over: false, moving: i % 500 < 400 })
         black = watch(r.black, black)
         gray = watch(r.gray, gray)
         assert r.yarn.x >= 0 && r.yarn.x < ROOM_W
         assert !(r.black.act == Act.Play && r.gray.act == Act.Play)
         // Cats may cross, but never settle on top of each other.
         let settled = r.black.act != Act.Walk && r.gray.act != Act.Walk && r.black.act != Act.Play && r.gray.act != Act.Play
+            && r.black.act != Act.Chase && r.gray.act != Act.Chase
         overlapped = if settled && r.black.x - r.gray.x < ELBOW_ROOM && r.gray.x - r.black.x < ELBOW_ROOM { overlapped + 1 } else { 0 }
         assert overlapped <= 2
     }
-    assert black == 15 && gray == 15
+    assert black == 31 && gray == 31
 }
 
 test "a click wakes the nearer cat only" {
@@ -41,6 +44,74 @@ test "a click wakes the nearer cat only" {
     assert r.black.act == Act.Sleep && r.black.heart == 0
     r.pet(5)
     assert r.black.act == Act.Sit && r.black.heart > 0
+}
+
+/// A room where a chase is due, with the black cat awake and the gray one asleep.
+fn chase_due() -> Room {
+    let r = Room.new(1)
+    r.black.x = 20
+    r.gray.act = .Sleep
+    r.gray.x = 75
+    r.gray.left = 1000
+    r.next_chase = 0
+    r
+}
+
+test "an awake cat runs to the moving mouse and leaps; a sleeping one stays in bed" {
+    let r = chase_due()
+    let leaps = 0u64
+    for _ in 0..60u64 {
+        r.step(Mouse { x: 60, over: false, moving: true })
+        assert r.gray.act == Act.Sleep
+        if r.black.rise() > 0 { leaps = leaps + 1; assert r.black.x >= 48 && r.black.x <= 72 }
+    }
+    assert r.black.act == Act.Chase && leaps >= 5
+    // The chase is over in about ten seconds.
+    for _ in 0..60u64 { r.step(Mouse { x: 60, over: false, moving: true }) }
+    assert r.black.act != Act.Chase && r.next_chase > 0
+}
+
+test "no chase starts while the mouse rests" {
+    let r = chase_due()
+    for _ in 0..20u64 { r.step(Mouse { x: 60, over: false, moving: false }); assert r.black.act != Act.Chase }
+}
+
+test "a cat loses interest in a mouse that stops" {
+    let r = chase_due()
+    r.step(Mouse { x: 60, over: false, moving: true })
+    assert r.black.act == Act.Chase
+    for _ in 0..45u64 { r.step(Mouse { x: 60, over: false, moving: false }) }
+    assert r.black.act != Act.Chase && r.black.heart == 0
+}
+
+test "landing on the pointer catches it" {
+    let r = chase_due()
+    let hearts = 0u64
+    for _ in 0..30u64 {
+        r.step(Mouse { x: 40, over: true, moving: true })
+        if r.black.heart > 0 { hearts = hearts + 1; assert r.black.act == Act.Sit }
+    }
+    assert hearts > 0
+}
+
+test "petting a cat ends its chase, even in the air" {
+    let r = chase_due()
+    while r.black.rise() == 0 { r.step(Mouse { x: 40, over: false, moving: true }) }
+    r.pet(40)
+    assert r.black.act == Act.Sit && r.black.rise() == 0
+}
+
+test "the mouse maps under the pointer near the room, and by screen width elsewhere" {
+    let screen = Rect { l: 0, t: 0, r: 1800, b: 1080 }
+    let room = Rect { l: 1400, t: 1034, r: 1580, b: 1078 }
+    let on = mouse_at(Point { x: 1500, y: 1050 }, room, screen, 2, true)
+    assert on.x == 50 && on.over && on.moving
+    let above = mouse_at(Point { x: 1500, y: 1000 }, room, screen, 2, true)
+    assert above.x == 50 && !above.over
+    let far = mouse_at(Point { x: 900, y: 300 }, room, screen, 2, false)
+    assert far.x == 45 && !far.over && !far.moving
+    // No screen to measure yet.
+    assert mouse_at(Point { x: 5, y: 5 }, Rect { l: 0, t: 0, r: 0, b: 0 }, Rect { l: 0, t: 0, r: 0, b: 0 }, 1, true).x == 0
 }
 
 test "the cat is only shown with the taskbar" {
@@ -61,12 +132,12 @@ test "the room fits the taskbar at whole-number scales" {
 
 test "every scene draws" {
     for hour in 0..24u64 {
-        for act in [Act.Walk, Act.Sit, Act.Sleep, Act.Play] {
+        for act in [Act.Walk, Act.Sit, Act.Sleep, Act.Play, Act.Chase] {
             let r = Room.new(hour)
             r.black.act = act
             r.gray.act = act
             r.gray.heart = 9
-            for t in 0..64u64 { r.t = t; r.black.t = t; r.gray.t = t; assert draw(r, hour).len() == 1980 }
+            for t in 0..64u64 { r.t = t; r.black.t = t; r.gray.t = t; r.black.leap = t % 11; r.gray.leap = t % 11; assert draw(r, hour).len() == 1980 }
         }
     }
 }
