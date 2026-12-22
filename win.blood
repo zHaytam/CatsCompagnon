@@ -1,4 +1,4 @@
-/// The window: a borderless strip owned by the taskbar, so it always stacks just above it.
+/// The window: a borderless strip owned by the taskbar and kept just above it.
 /// Win32 handles are `u64`; RECT and friends cross as `i32` slices.
 namespace cat
 
@@ -15,9 +15,8 @@ pub extern service Win {
     fn window_rect(hwnd: u64, @ptr mut rect: [i32]) -> i32 = "GetWindowRect";
     fn monitor(hwnd: u64, flags: u32) -> u64 = "MonitorFromWindow";
     fn monitor_info(monitor: u64, @ptr mut info: [i32]) -> i32 = "GetMonitorInfoW";
-    /// A POINT is passed by value, packed as x | y << 32.
-    fn at_point(point: u64) -> u64 = "WindowFromPoint";
-    fn ancestor(hwnd: u64, flags: u32) -> u64 = "GetAncestor";
+    fn neighbor(hwnd: u64, which: u32) -> u64 = "GetWindow";
+    fn place(hwnd: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
     fn update(hwnd: u64, screen: u64, @ptr at: [i32], @ptr size: [i32], dc: u64, @ptr from: [i32], key: u32,
         @ptr blend: [u8], flags: u32) -> i32 = "UpdateLayeredWindow";
     fn peek(@ptr mut msg: [u64], hwnd: u64, first: u32, last: u32, remove: u32) -> i32 = "PeekMessageW";
@@ -48,9 +47,9 @@ pub fn room_scale(bar_height: i32) -> i32 {
     if s < 1 { 1 } else { s }
 }
 
-/// The cat shows only while the taskbar does. `uncovered`: nothing, such as a fullscreen game, is over it.
-pub fn bar_shown(bar: Rect, screen: Rect, visible: bool, uncovered: bool) -> bool {
-    visible && uncovered && bar.t < screen.b - 4 && bar.b > screen.t + 4
+/// The cat shows only while the taskbar does.
+pub fn bar_shown(bar: Rect, screen: Rect, visible: bool) -> bool {
+    visible && bar.t < screen.b - 4 && bar.b > screen.t + 4
 }
 
 priv fn rect_of(hwnd: u64) -> Rect needs { Win } {
@@ -63,13 +62,6 @@ priv fn screen_of(hwnd: u64) -> Rect needs { Win } {
     let m: [i32; 10] = [40, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     Win.monitor_info(Win.monitor(hwnd, 1), mut m)
     Rect { l: m[1], t: m[2], r: m[3], b: m[4] }
-}
-
-priv fn owns_point(hwnd: u64, x: i32, y: i32) -> bool needs { Win } {
-    // Screens left of or above the main one have negative coordinates.
-    let px = (x.to_i64() & 0xFFFFFFFF).to_u64()
-    let py = (y.to_i64() & 0xFFFFFFFF).to_u64()
-    Win.ancestor(Win.at_point(px | (py << 32)), 2) == hwnd
 }
 
 pub fn taskbar() -> u64 needs { Win } { Win.find(wide("Shell_TrayWnd"), 0) }
@@ -113,14 +105,17 @@ pub fn Shell.is_current(s: Shell) -> bool needs { Win } {
 /// Follows the taskbar. True if the cat should be redrawn at a new place.
 pub fn Shell.follow(mut s: Shell) -> bool needs { Win } {
     let bar = rect_of(s.bar)
-    let mid = bar.t + (bar.b - bar.t) / 2
-    let clear = owns_point(s.bar, bar.l + 3, mid) || owns_point(s.bar, bar.r - 3, mid)
-    let shown = bar_shown(bar, screen_of(s.bar), Win.is_visible(s.bar) != 0, clear)
+    let shown = bar_shown(bar, screen_of(s.bar), Win.is_visible(s.bar) != 0)
     if shown != s.shown {
         s.shown = shown
         // SW_SHOWNOACTIVATE or SW_HIDE.
         Win.show(s.hwnd, if shown { 4 } else { 0 })
     }
+    // Explorer lowers the taskbar under fullscreen windows (games, the snipping overlay) and raises it again
+    // without the cat, so stay directly above it: whatever covers the taskbar then covers the cat too.
+    let above = Win.neighbor(s.bar, 3) // GW_HWNDPREV
+    // SWP_NOSIZE | NOMOVE | NOACTIVATE | NOOWNERZORDER
+    if above != s.hwnd { Win.place(s.hwnd, above, 0, 0, 0, 0, 0x213) }
     let tray = Win.find_child(s.bar, 0, wide("TrayNotifyWnd"), 0)
     let right = if tray == 0 { bar.r - 340 } else { rect_of(tray).l }
     let w = ROOM_W.to_i32() * s.scale

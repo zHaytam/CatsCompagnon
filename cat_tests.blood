@@ -46,11 +46,10 @@ test "a click wakes the nearer cat only" {
 test "the cat is only shown with the taskbar" {
     let screen = Rect { l: 0, t: 0, r: 2560, b: 1080 }
     let bar = Rect { l: 0, t: 1032, r: 2560, b: 1080 }
-    assert bar_shown(bar, screen, true, true)
-    assert !bar_shown(bar, screen, true, false)
-    assert !bar_shown(bar, screen, false, true)
+    assert bar_shown(bar, screen, true)
+    assert !bar_shown(bar, screen, false)
     // Auto-hide leaves a 2 px sliver.
-    assert !bar_shown(Rect { l: 0, t: 1078, r: 2560, b: 1126 }, screen, true, true)
+    assert !bar_shown(Rect { l: 0, t: 1078, r: 2560, b: 1126 }, screen, true)
 }
 
 test "the room fits the taskbar at whole-number scales" {

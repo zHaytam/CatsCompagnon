@@ -6,7 +6,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "FindWindowW", "FindWindowExW", "CreateWindowExW", "ShowWindow", "DestroyWindow", "IsWindow", "IsWindowVisible",
-            "GetWindowRect", "MonitorFromWindow", "GetMonitorInfoW", "WindowFromPoint", "GetAncestor",
+            "GetWindowRect", "MonitorFromWindow", "GetMonitorInfoW", "GetWindow", "SetWindowPos",
             "UpdateLayeredWindow", "PeekMessageW", "MsgWaitForMultipleObjects",
             "CreateCompatibleDC", "CreateDIBSection", "SelectObject", "SetDIBits", "DeleteDC", "DeleteObject",
             "GetLocalTime", "GetTickCount64",
